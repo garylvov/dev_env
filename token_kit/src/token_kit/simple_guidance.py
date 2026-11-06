@@ -39,6 +39,7 @@ TASK_RULES = (
     "<task>/experiments.md: hooks append a [?] line per job launch under ## Unlabeled; label it at once (question, where "
     "results land) and move it to ## Open, close it with verdict: <line> -> <doc link> (or why:), list open ones in final replies, "
     "promote verdicts useful beyond the task to docs/agents/.\n"
+    "Track launches: `token-kit exp add|check|close|list` (see --help); hooks hold turn ends for unread results.\n"
     "Hooks record each Agent-tool worker's prompt and final report in agents/<name>_in.md and _out.md; "
     "workers append dated progress lines to _out.md every few minutes.\n"
 )

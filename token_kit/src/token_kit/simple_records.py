@@ -81,9 +81,16 @@ def experiments_note(root: Path) -> str:
         return ''
     sections = re.findall(r'^## (?:Open|Unlabeled)\b(.*?)(?=^## |\Z)', text, re.M | re.S)
     labels = []
+    try:
+        from .simple_experiments import status_note
+        tracked = status_note(root)
+    except (OSError, ValueError, ImportError):
+        tracked = {}
     for status, number in re.findall(r'^- \[([^\]]*)\] (E[0-9]+)\b', ''.join(sections), re.M):
         status = status.strip()
-        labels.append(number + {'running': ' (running)', '?': ' (unlabeled)'}.get(status, ''))
+        state = tracked.get(number)
+        labels.append(number + (f' ({state})' if state in ('ended', 'failed', 'unknown') else
+                                {'running': ' (running)', '?': ' (unlabeled)'}.get(status, '')))
     if not labels:
         return ''
     shown = ', '.join(labels[:20]) + (f', +{len(labels) - 20} more' if len(labels) > 20 else '')

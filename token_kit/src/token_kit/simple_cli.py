@@ -323,8 +323,59 @@ def _picker():
 # Removed commands must not silently become new task names.
 REMOVED = ("send", "checkpoint", "done", "reopen", "retitle", "resume", "launch", "new")
 ALIASES = {"r": "run", "c": "continue", "s": "status", "p": "pick", "l": "list"}
-COMMANDS = ("run", "continue", "pick", "status", "list", "find", "codegraph-hooks",
+COMMANDS = ("run", "continue", "pick", "status", "list", "find", "codegraph-hooks", "exp",
             "worker", "close-run", "agent", "migrate", "install", "init", "uninstall")
+
+
+def _task_root(task: Path | None) -> Path:
+    """The running session's task folder (hooks export TOKEN_KIT_SIMPLE_RUN), or --task PATH."""
+    if task:
+        return task.expanduser().resolve()
+    run = os.environ.get("TOKEN_KIT_SIMPLE_RUN")
+    if run:
+        from .simple_process import read
+        root = read(Path(run) / "control.json").get("task_root")
+        if root:
+            return Path(root)
+    raise ValueError("No task folder: run inside a Token Kit session or pass --task PATH")
+
+
+def _experiments(args: list[str]) -> int:
+    """token-kit exp add|check|close|list: track launched experiments so none is forgotten."""
+    from . import simple_experiments as exp
+    parser = argparse.ArgumentParser(prog="token-kit exp")
+    parser.add_argument("--task", type=Path, help="Task folder (default: the running session's)")
+    sub = parser.add_subparsers(dest="action", required=True)
+    add = sub.add_parser("add", help="Register an experiment (or label an unlabeled E<n> with --id)")
+    add.add_argument("--question", required=True, help="What this run is meant to teach")
+    add.add_argument("--where", required=True, help="Job id, run directory or output path")
+    add.add_argument("--check", default="", help="Command whose first output word is running|ended|failed")
+    add.add_argument("--expect", default="", help="What result would confirm or refute the question")
+    add.add_argument("--cmd", default="", help="Launch command (kept from the unlabeled line when --id is given)")
+    add.add_argument("--id", default="")
+    chk = sub.add_parser("check", help="Run check commands now")
+    chk.add_argument("ids", nargs="*")
+    done = sub.add_parser("close", help="Close with a verdict (result read) or a why (abandoned)")
+    done.add_argument("id")
+    done.add_argument("--verdict", default="")
+    done.add_argument("--doc", default="")
+    done.add_argument("--why", default="")
+    sub.add_parser("list", help="Open experiments and their last known state")
+    ns = parser.parse_args(args)
+    root = _task_root(ns.task)
+    if ns.action == "add":
+        print(exp.add(root, ns.question, ns.where, ns.check, ns.expect, ns.cmd, ns.id))
+    elif ns.action == "check":
+        targets = ns.ids or [i for i, e in exp.load(root).items() if e.get("check") and not e.get("closed_at")]
+        for ident in targets:
+            entry = exp.check(root, ident)
+            print(f"{ident}  {entry['state']}  {entry['detail']}")
+    elif ns.action == "close":
+        exp.close(root, ns.id, ns.verdict, ns.doc, ns.why)
+        print(f"{ns.id} closed")
+    else:
+        print(exp.render(root))
+    return 0
 
 
 def _open_or_create(args: list[str]) -> int:
@@ -367,6 +418,8 @@ def main(argv=None) -> int:
         args.pop(0)
         if command in ("worker", "close-run", "agent", "migrate", "install", "init", "uninstall"):
             raise ValueError(f"'{command}' is no longer required. Edit task/agent files directly and use continue to resume. No records changed.")
+        if command == "exp":
+            return _experiments(args)
         if command == "codegraph-hooks":
             from .simple_codegraph import hook_lines
             if len(args) != 1 or args[0].startswith("-"):

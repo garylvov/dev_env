@@ -459,6 +459,12 @@ def handle(run: Path, payload: dict, nonce: str) -> dict:
                     history.write(entry)
                 output = ({'decision': 'block', 'reason': note} if event == 'Stop' else
                           {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': note}})
+        if event == 'Stop' and not output and not native:
+            try:
+                from token_kit.simple_experiments import stop_gate
+                output = stop_gate(control)
+            except (OSError, ValueError, KeyError, TypeError):
+                output = {}
         if event == 'Stop' and not output:
             try:
                 output = _asks_nudge(control)
