@@ -42,6 +42,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 
 ```
 uv tool install claude-swap
+cswap auto --strategy consume-first --threshold 95
 ```
 
 [Strategic rolling window resets](https://www.reddit.com/r/ClaudeAI/comments/1u7i5ow/pro_tip_reset_your_usage_limits_on_your_schedule/)
