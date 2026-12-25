@@ -77,6 +77,25 @@ depends on:
 DHCP reservation on 192.168.1.1:  cc:28:aa:d1:92:57 -> 192.168.1.162
 ```
 
+## Rebuilding from scratch
+
+Run in this order. Steps 1 and 2 are the ones that need physical-access-free bootstrapping;
+everything after is just usage.
+
+1. **On Nudge, as root:** `./nudge-net-setup.sh`
+   Static-addresses the switch-side NIC and verifies it can see the BMC. The switch segment
+   has no DHCP server, so nothing works until this runs.
+
+2. **On Minerva, as root:** `sudo APPLY=1 ./bmc-ensure.sh`
+   Only needed if BMC credentials were lost or wiped. Works in-band over `/dev/ipmi0`, so it
+   needs no BMC password and no BMC network.
+
+3. **On Nudge:** `./bmc-tunnel.sh --start` for the web UI and KVM, or `./bmc-remote.sh status`
+   for power control.
+
+If Minerva is powered off or wedged, step 2 is unavailable - which is exactly why step 1 and
+the link-local path matter. They do not depend on Minerva running at all.
+
 ## Hard-won notes
 
 **Credentials do not belong in git.** An earlier version of this README published a live BMC
