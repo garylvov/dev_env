@@ -1,105 +1,101 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# bmc-tunnel.sh - forward Minerva's BMC web UI / KVM over Tailscale, from Nudge.
+#
+# Why this exists in this form:
+#   * The BMC IPv4 address is not dependable. It has been DHCP, static, and at one
+#     point duplicated across two BMC NICs - which made it answer ARP but never
+#     complete a conversation from the switch side.
+#   * IPv6 link-local is derived from the BMC MAC (EUI-64). It needs no DHCP, is
+#     immune to that duplicate-IP failure, and survives firmware resets.
+#     So we try link-local FIRST and fall back to IPv4.
+#   * socat silently DROPS the %iface zone index on link-local targets and then
+#     fails with "Network is unreachable". Hence so-bindtodevice=.
+#
+# No credentials are needed or stored: this only forwards TCP.
+set -Eeuo pipefail
 
-# ===== Config =====
-BMC_IP="192.168.1.162"
-TS_IP=""  # Auto-detected below
+BMC_MAC="${BMC_MAC:-CC:28:AA:D1:92:56}"   # eth0, the NIC on the switch
+BMC_IFACE="${BMC_IFACE:-eno1}"            # Nudge NIC on that same switch
+BMC_IPV4="${BMC_IPV4:-192.168.1.162}"
+if [[ -z "${PORTS+x}" ]]; then PORTS=(443 80 5900); fi
+PIDFILE="${PIDFILE:-${XDG_RUNTIME_DIR:-$HOME}/.bmc-tunnel.pids}"
 
-# Ports to forward: local_port -> BMC_IP:bmc_port
-# 443  = HTTPS web UI
-# 80   = HTTP web UI
-# 5900 = KVM/VNC console
-PORTS=(443 80 5900)
+die(){ echo "error: $*" >&2; exit 1; }
+have(){ command -v "$1" >/dev/null 2>&1; }
 
-PIDFILE="/tmp/bmc-tunnel.pids"
+mac_to_ll(){
+  local m="${1//-/:}"
+  IFS=: read -r a b c d e f <<<"${m,,}"
+  printf "fe80::%02x%s:%sff:fe%s:%s%s" $(( 0x$a ^ 2 )) "$b" "$c" "$d" "$e" "$f"
+}
 
-# ===== Usage =====
-usage() {
-    cat <<EOF
-Usage: $(basename "$0") [OPTIONS]
+ts_ip(){ tailscale ip -4 2>/dev/null | head -1; }
 
-Forward BMC ports over Tailscale using socat (no IP forwarding needed).
+usage(){ cat <<EOF
+usage: $(basename "$0") [--start|--stop] [-b IPV4] [-m MAC] [-i IFACE]
 
-After running, open https://<tailscale-ip> in your browser.
+  --start   (default) forward BMC ports and print URLs
+  --stop    tear down forwards started by this script
 
-Options:
-  -b, --bmc IP       BMC IP address (default: ${BMC_IP})
-  --stop             Stop all forwarding
-  --help             Show this help message
-
-Examples:
-  $(basename "$0")
-  $(basename "$0") --stop
+Local ports are the BMC port + 10000: 443 -> 10443, 80 -> 10080, 5900 -> 15900.
+Reachable from any Tailscale peer at the printed address.
 EOF
-    exit 0
-}
+exit 0; }
 
-STOP=false
-
+STOP=0
 while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -b|--bmc)  BMC_IP="$2"; shift 2 ;;
-        --stop)    STOP=true; shift ;;
-        --help)    usage ;;
-        *)         echo "Unknown option: $1" >&2; usage ;;
-    esac
+  case "$1" in
+    --start) STOP=0; shift;;
+    --stop)  STOP=1; shift;;
+    -b|--bmc)   BMC_IPV4="$2"; shift 2;;
+    -m|--mac)   BMC_MAC="$2";  shift 2;;
+    -i|--iface) BMC_IFACE="$2"; shift 2;;
+    -h|--help) usage;;
+    *) die "unknown argument: $1";;
+  esac
 done
 
-stop_tunnel() {
-    if [[ -f "$PIDFILE" ]]; then
-        echo "Stopping BMC tunnel..."
-        while read -r pid; do
-            kill "$pid" 2>/dev/null && echo "  Stopped socat (PID $pid)" || true
-        done < "$PIDFILE"
-        rm -f "$PIDFILE"
-        echo "Done."
-    else
-        echo "No tunnel running (no PID file found)."
-    fi
-}
-
-if $STOP; then
-    stop_tunnel
-    exit 0
+if [[ "$STOP" == "1" ]]; then
+  if [[ -f "$PIDFILE" ]]; then
+    while read -r pid; do [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true; done < "$PIDFILE"
+    rm -f "$PIDFILE"
+  fi
+  pkill -f "socat TCP-LISTEN:1[05][049][08]0*" 2>/dev/null || true
+  echo "tunnels stopped"; exit 0
 fi
 
-# Stop any existing tunnel first
-[[ -f "$PIDFILE" ]] && stop_tunnel
+have socat || die "socat not installed (apt install socat)"
 
-# Get Tailscale IP
-TS_IP="$(tailscale ip -4 2>/dev/null || true)"
-if [[ -z "$TS_IP" ]]; then
-    echo "Error: Could not detect Tailscale IPv4 address. Is Tailscale running?" >&2
-    exit 1
+LL="$(mac_to_ll "$BMC_MAC")"
+MODE=""
+if curl -6 -ks --connect-timeout 3 "https://[${LL}%${BMC_IFACE}]/redfish/v1/" >/dev/null 2>&1; then
+  MODE="ll";   echo "BMC found via IPv6 link-local: ${LL}%${BMC_IFACE}"
+elif curl -ks --connect-timeout 3 "https://${BMC_IPV4}/redfish/v1/" >/dev/null 2>&1; then
+  MODE="v4";   echo "BMC found via IPv4: ${BMC_IPV4}"
+else
+  die "BMC unreachable via ${LL}%${BMC_IFACE} or ${BMC_IPV4}"
 fi
 
-# Check socat is installed
-if ! command -v socat &>/dev/null; then
-    echo "Error: socat is not installed. Install with: sudo apt install socat" >&2
-    exit 1
-fi
+BIND="$(ts_ip)"; [[ -n "$BIND" ]] || BIND="127.0.0.1"
+: > "$PIDFILE"
 
-echo "=========================================="
-echo "  BMC Tailscale Tunnel (socat)"
-echo "=========================================="
-echo ""
-echo "  BMC address:      ${BMC_IP}"
-echo "  Tailscale IP:     ${TS_IP}"
-echo "  Forwarding ports: ${PORTS[*]}"
-echo ""
-
-> "$PIDFILE"
-
-for port in "${PORTS[@]}"; do
-    socat TCP-LISTEN:"${port}",bind="${TS_IP}",reuseaddr,fork TCP:"${BMC_IP}":"${port}" &
-    pid=$!
-    echo "$pid" >> "$PIDFILE"
-    echo "  Port ${port} -> ${BMC_IP}:${port}  (PID ${pid})"
+for p in "${PORTS[@]}"; do
+  lp=$((p + 10000))
+  if [[ "$MODE" == "ll" ]]; then
+    # so-bindtodevice is required: socat discards the %iface zone index
+    setsid socat "TCP-LISTEN:${lp},fork,reuseaddr,bind=${BIND}" \
+      "TCP6:[${LL}]:${p},so-bindtodevice=${BMC_IFACE}" </dev/null >/dev/null 2>&1 &
+  else
+    setsid socat "TCP-LISTEN:${lp},fork,reuseaddr,bind=${BIND}" \
+      "TCP:${BMC_IPV4}:${p}" </dev/null >/dev/null 2>&1 &
+  fi
+  echo "$!" >> "$PIDFILE"
+  echo "  ${BIND}:${lp}  ->  bmc:${p}"
 done
 
-echo ""
-echo "Tunnel is running. Access BMC at:"
-echo "  https://${TS_IP}  (web UI)"
-echo "  vnc://${TS_IP}:5900  (KVM console, if supported)"
-echo ""
-echo "To stop:  $0 --stop"
+cat <<EOF
+
+  web UI : https://${BIND}:10443
+  KVM    : ${BIND}:15900
+  stop   : $(basename "$0") --stop
+EOF

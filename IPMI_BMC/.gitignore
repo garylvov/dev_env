@@ -1,0 +1,6 @@
+# Never commit BMC credentials to this public repo.
+*.pswd
+*.password
+pswd.txt
+.bmc-*.pswd
+secrets/
