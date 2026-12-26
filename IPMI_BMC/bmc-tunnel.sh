@@ -16,7 +16,7 @@ set -Eeuo pipefail
 
 BMC_MAC="${BMC_MAC:-CC:28:AA:D1:92:56}"   # eth0, the NIC on the switch
 BMC_IFACE="${BMC_IFACE:-eno1}"            # Nudge NIC on that same switch
-BMC_IPV4="${BMC_IPV4:-192.168.1.162}"
+BMC_IPV4="${BMC_IPV4:-192.168.99.2}"
 if [[ -z "${PORTS+x}" ]]; then PORTS=(443 80 5900); fi
 PIDFILE="${PIDFILE:-${XDG_RUNTIME_DIR:-$HOME}/.bmc-tunnel.pids}"
 

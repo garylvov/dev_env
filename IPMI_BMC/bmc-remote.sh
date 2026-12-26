@@ -9,7 +9,7 @@
 # No secrets in this file. Password comes from $BMC_PASS or $BMC_PASS_FILE.
 set -Eeuo pipefail
 
-BMC_IPV4="${BMC_IPV4:-192.168.1.162}"
+BMC_IPV4="${BMC_IPV4:-192.168.99.2}"
 BMC_MAC="${BMC_MAC:-CC:28:AA:D1:92:56}"        # eth0 (switch side)
 BMC_IFACE="${BMC_IFACE:-eno1}"                 # Nudge NIC on the switch
 BMC_USER="${BMC_USER:-admin}"

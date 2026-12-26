@@ -18,10 +18,12 @@ set -Eeuo pipefail
 
 IFACE="${IFACE:-eno1}"
 CON="${CON:-Wired connection 1}"
-# Current layout. For the separate-subnet layout use:
-#   NUDGE_IP=192.168.99.1/24 BMC_IP=192.168.99.2 ./nudge-net-setup.sh
-NUDGE_IP="${NUDGE_IP:-192.168.1.250/32}"
-BMC_IP="${BMC_IP:-192.168.1.162}"
+# BMC eth0 now has its own subnet, so a normal /24 is correct here and no
+# host-route trick is needed: 192.168.99.0/24 does not collide with the router
+# LAN, so traffic cannot leak out over wifi.
+# For the old single-subnet layout: NUDGE_IP=192.168.1.250/32 BMC_IP=192.168.1.162
+NUDGE_IP="${NUDGE_IP:-192.168.99.1/24}"
+BMC_IP="${BMC_IP:-192.168.99.2}"
 BMC_MAC="${BMC_MAC:-cc:28:aa:d1:92:56}"
 
 log(){ echo "[nudge-net] $*"; }

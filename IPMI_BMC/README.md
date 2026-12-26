@@ -16,12 +16,17 @@ The BMC has two NICs, and they are on **different segments**:
 
 | NIC | MAC | Segment | Addressing |
 |-----|-----|---------|------------|
-| `eth0` | `cc:28:aa:d1:92:56` | isolated switch, shared with Nudge | static, **no DHCP server here** |
-| `eth1` | `cc:28:aa:d1:92:57` | router LAN | DHCP + router reservation |
+| `eth0` | `cc:28:aa:d1:92:56` | isolated switch, shared with Nudge | static `192.168.99.2/24`, **no DHCP server here** |
+| `eth1` | `cc:28:aa:d1:92:57` | router LAN | DHCP, currently `192.168.1.162` |
 
-They must hold **different** IPs. When both held `192.168.1.162`, the BMC answered ARP on
-both but completed conversations on only one, so it looked completely dead over IPv4 from
-the switch while responding normally from the router side.
+They must hold **different** IPs. They once both held `192.168.1.162`: the BMC answered ARP
+on both but completed conversations on only one, so it looked completely dead over IPv4
+from the switch while responding normally from the router side. Giving the switch segment
+its own subnet (`192.168.99.0/24`) makes that collision impossible.
+
+Note the DHCP reservation referenced by `bmc_net_reset.sh` must target **`eth1`**
+(`cc:28:aa:d1:92:57`). A reservation for `eth0` can never take effect, because `eth0` is on
+the isolated switch segment where no DHCP server exists.
 
 ## Scripts
 
@@ -112,6 +117,17 @@ unavailable and Redfish over HTTPS is the only way in.
 
 **Keep the pidfile out of `/tmp`.** One `sudo` run leaves a root-owned file that blocks every
 later unprivileged invocation.
+
+**Never send `Gateway: 0.0.0.0` to this BMC.** Renumbering `eth0` with a zero gateway was
+accepted (`HTTP 202`) and the interface then reported `InterfaceEnabled: True`,
+`LinkStatus: LinkUp`, `Health: OK` with the correct address and link-local - while silently
+answering nothing at all, not even `ff02::1` all-nodes multicast. Re-PATCHing with a real
+gateway restored it immediately. The status fields cannot be trusted to reflect whether the
+interface is actually serving.
+
+**`IPv4Addresses` is read-only here**; PATCH `IPv4StaticAddresses` instead. PATCH also needs
+an `If-Match` ETag or it returns `428 PreconditionHeaderMissing`, and returns `202` with a
+task reference rather than applying synchronously - so poll before concluding anything.
 
 **NTP is disabled on this BMC**, so its clock reads 1980 and the SEL is useless for
 forensics. Worth enabling.

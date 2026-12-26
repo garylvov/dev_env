@@ -138,3 +138,43 @@ Or run:
 ```
 ./revert.sh
 ```
+
+## Allowing SSH from the local network only
+
+`setup.sh` closes OpenSSH completely. If you also want to reach the machine from another
+host on the *same physical network* (without giving any public exposure back):
+
+```bash
+sudo ./lan-ssh.sh             # dry-run, prints every change
+sudo APPLY=1 ./lan-ssh.sh     # apply
+sudo APPLY=1 ./lan-ssh.sh --disable   # revert to Tailscale-only
+```
+
+It applies three independent restrictions, so no single mistake opens the machine:
+
+1. **`ListenAddress <LAN ip>`** — sshd binds only the LAN address, never `0.0.0.0`, so it is
+   not reachable on a public IPv4 or IPv6 address at all.
+2. **`AllowUsers user@<subnet>`** — sshd rejects any source outside the local subnet.
+3. **ufw** — the local subnet is the only thing allowed to reach port 22.
+
+### Why it uses `ssh.service` and leaves `ssh.socket` disabled
+
+Socket activation binds `0.0.0.0:22` and **ignores `ListenAddress`**. That would undo
+restriction 1, and it would also shadow Tailscale SSH on the tailnet address — and since
+`AllowUsers` excludes tailnet sources, that combination locks you out remotely. The socket
+is deliberately kept disabled.
+
+Tailscale SSH is untouched by all of this and remains the remote path in. Confirm with:
+
+```bash
+tailscale debug prefs | grep RunSSH
+```
+
+### Caveats
+
+- The LAN address is usually DHCP-assigned. If the lease changes, sshd fails to bind and
+  LAN SSH stops until the script is re-run. Tailscale SSH keeps working, so this is
+  recoverable rather than a lockout; a DHCP reservation avoids it entirely.
+- Password auth is enabled by default, because a fresh machine has no `authorized_keys` and
+  LAN login would otherwise be impossible. Once a key is installed, re-run with
+  `ALLOW_PASSWORD=0` for key-only access.
